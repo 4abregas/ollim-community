@@ -1,0 +1,136 @@
+appId: app.ollim
+productName: Ollim
+artifactName: Ollim-${version}-${arch}.${ext}
+
+# WIDEVINE
+# Use castlabs electron builds to get widevine support
+# electronDownload:
+#     mirror: https://github.com/castlabs/electron-releases/releases/download/
+
+# Online updates come ONLY from the church's own website. The real address is config/update.json (read at runtime);
+# this placeholder just makes electron-builder write latest.yml / latest-mac.yml. Nothing is ever uploaded (build with --publish never).
+# Mac: a build signed with a Developer ID and notarized (scripts/macos/notarize.js) updates inside the program from the .zip files
+# listed in latest-mac.yml. An unsigned test build (CSC_IDENTITY_AUTO_DISCOVERY=false) only links to the download page.
+publish:
+    provider: generic
+    url: https://update.invalid/ollim/
+
+# Korean release notes shown in the update popup (goes into latest.yml)
+releaseInfo:
+    releaseNotesFile: docs/release-notes/latest.md
+
+files:
+    - build/electron/**
+    - config/update.json
+    - build/types/**
+    - public/**
+    # NOTE: the platform sections (win/linux/mac `files`) form the main file set, which starts with "**/*".
+    # Everything not needed at runtime is excluded THERE (sources, docs, old builds in dist-*/): without it the
+    # app was 1.4 GB instead of ~150 MB.
+    - "!node_modules/@napi-rs"
+    - "!**/node_modules/*/{CHANGELOG*,README*,test*,example*,docs}"
+    - "!**/node_modules/*/{*.d.ts,*.ts,*.map}"
+    - "!**/node_modules/{@types,typescript}/**"
+    - "!**/node_modules/**/*.{pdb,iobj,ipdb,obj,lib,exp,a,o,c,cc,cpp,h,hpp,gyp*,vcxproj*,filters,sln}"
+    - "!**/node_modules/**/prebuild/node-v*"
+    - "!**/node_modules/grandiose/ndi/**"
+    - "!**/node_modules/osr-capture/**/on12_harness.exe"
+
+extraResources:
+    - from: node_modules/slideshow/
+      to: slideshow
+      filter:
+          - connector-*
+
+# windows
+
+win:
+    target: NSIS
+    icon: build/public/icon.png
+    files:
+        - "!{src,docs,tools,website,korean-pack,scripts,.vscode,.github,.claude,.serena}/**"
+        - "!dist*/**"
+        - "!config/{building,formatting,linting,testing,typescript}/**"
+        - "!{CLAUDE.md,README.md,makesnap,*.config.mjs}"
+        - "!**/node_modules/openmediatransport/lib/{macos,linux-*,win-arm64}/**"
+    asarUnpack:
+        - "**/node_modules/macadam/**/*.node"
+        - "**/node_modules/openmediatransport/**"
+
+# linux
+
+linux:
+    files:
+        - "!{src,docs,tools,website,korean-pack,scripts,.vscode,.github,.claude,.serena}/**"
+        - "!dist*/**"
+        - "!config/{building,formatting,linting,testing,typescript}/**"
+        - "!{CLAUDE.md,README.md,makesnap,*.config.mjs}"
+        - "!**/node_modules/openmediatransport/lib/{macos,win-*}/**"
+    asarUnpack:
+        - "**/node_modules/grandiose/**"
+        - "**/node_modules/openmediatransport/**"
+        - "**/node_modules/macadam/**/*.node"
+        - "**/node_modules/libltc-wrapper/**/*"
+    category: AudioVideo
+    target:
+        - AppImage
+        - deb
+        - rpm
+    icon: build/public
+
+deb:
+    depends:
+        - libfontconfig1
+        - uuid-runtime
+        - libltc11
+        - libavahi-client3
+        - avahi-daemon
+
+# macos
+
+mac:
+    icon: build/public/icon.png
+    files:
+        - "!{src,docs,tools,website,korean-pack,scripts,.vscode,.github,.claude,.serena}/**"
+        - "!dist*/**"
+        - "!config/{building,formatting,linting,testing,typescript}/**"
+        - "!{CLAUDE.md,README.md,makesnap,*.config.mjs}"
+        - "!**/node_modules/openmediatransport/lib/{linux-*,win-*}/**"
+    asarUnpack:
+        - "**/node_modules/macadam/**/*.node"
+        - "**/node_modules/openmediatransport/**"
+    target:
+        - target: dmg
+          arch:
+              - x64
+              - arm64
+        - target: zip
+          arch:
+              - x64
+              - arm64
+    category: public.app-category.utilities
+    hardenedRuntime: true
+    gatekeeperAssess: false
+    notarize: false
+    entitlements: scripts/macos/entitlements.mac.plist
+    entitlementsInherit: scripts/macos/entitlements.mac.plist
+    extendInfo:
+        NSMicrophoneUsageDescription: Please give access to your microphone if you want to use it for input.
+        NSCameraUsageDescription: Please give access to your camera if you want to use it for input.
+        com.apple.security.device.audio-input: true
+        com.apple.security.device.camera: true
+
+afterSign: scripts/macos/notarize.js
+
+# The disk image itself stays unsigned on purpose: the notarized + stapled .app inside is what Gatekeeper checks
+# when the app is copied out of the downloaded image (see docs/release/업데이트-배포-방법.md).
+dmg:
+    background: build/public/dmg.png
+    sign: false
+    contents:
+        - x: 140
+          y: 150
+        - x: 400
+          y: 150
+          type: link
+          path: /Applications

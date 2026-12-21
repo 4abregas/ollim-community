@@ -1,0 +1,225 @@
+import { get } from "svelte/store"
+import type { OutSlide } from "../../../types/Show"
+import { clearAudio } from "../../audio/audioFading"
+import { AudioPlayer } from "../../audio/audioPlayer"
+import { activeEdit, activePage, activePopup, activeStage, contextActive, audienceMessage, drawSettings, focusMode, outLocked, outputCache, outputs, outputSlideCache, overlays, overlayTimers, playingAudio, playingMetronome, selected, slideTimers, topContextActive } from "../../stores"
+import { customActionActivation } from "../actions/actions"
+import { startMetronome } from "../drawer/audio/metronome"
+import { clone } from "../helpers/array"
+import { clearOverlayTimer, getAllActiveOutputIds, getAllActiveOutputs, isOutCleared, setOutput } from "../helpers/output"
+import { _show } from "../helpers/shows"
+import { getActiveTimelinePlayback } from "../timeline/TimelinePlayback"
+import { clearAnnouncement } from "../helpers/announcements"
+import { getAnnouncementHolderIds } from "../helpers/announcementTargets"
+import { hideMessage } from "./messages"
+import { planRestore, updateAnnouncementCache } from "./clearCache"
+
+export function clearAll(button = false) {
+    if (get(outLocked)) return
+    if (!button && (get(activePopup) || (get(selected).id && get(selected).id !== "scripture") || (get(activePage) === "edit" && get(activeEdit).items.length) || get(activeStage).items.length || get(contextActive) || get(topContextActive))) return
+
+    // reset slide cache on Escape
+    outputSlideCache.set({})
+
+    const audioCleared = !Object.keys(get(playingAudio)).length && !get(playingMetronome)
+    const contentCleared = isOutCleared(null) && audioCleared
+    if (contentCleared && !get(audienceMessage) && !getAnnouncementHolderIds(get(outputs)).length) return
+
+    // the message is not part of the restore cache
+    // an announcement on an output that is deselected in the preview picker is cleared too, so it has to be cached as well
+    if (!contentCleared) storeCache()
+    else if (getAnnouncementHolderIds(get(outputs)).length) outputCache.set(updateAnnouncementCache(get(outputCache), getAnnouncements()))
+
+    getActiveTimelinePlayback()?.stop()
+
+    const keepLastSlide = get(focusMode)
+    clearBackground()
+    clearSlide(!keepLastSlide)
+    clearOverlays()
+    clearAnnouncement()
+    clearVideoInput()
+    clearAudio("", { clearPlaylist: true, commonClear: true })
+    clearTimers()
+    hideMessage()
+}
+
+function getAnnouncements() {
+    const announcements: { [outputId: string]: OutSlide } = {}
+    getAnnouncementHolderIds(get(outputs)).forEach((id) => {
+        announcements[id] = clone(get(outputs)[id].out!.announcement!)
+    })
+    return announcements
+}
+
+function storeCache() {
+    if (!get(outputCache)) outputCache.set({})
+
+    const activeOutputs = getAllActiveOutputs()
+
+    outputCache.update((a) => {
+        // only store active outputs
+        activeOutputs.forEach(({ id }) => {
+            const out = get(outputs)[id]?.out
+            if (out) a[id] = clone(out)
+        })
+
+        a.announcements = getAnnouncements()
+
+        // audio
+        a.playingAudioData = AudioPlayer.getAllPlaying().map((path) => {
+            const playing = get(playingAudio)[path]
+            return { path, metadata: { name: playing.name }, options: { startAt: playing.audio?.currentTime || 0 } }
+        })
+        a.playingMetronome = get(playingMetronome)
+
+        return a
+    })
+}
+
+export function restoreOutput() {
+    if (get(outLocked) || !get(outputCache)) return
+
+    const outputIds = getAllActiveOutputIds()
+
+    const plan = planRestore(get(outputCache), outputIds, Object.keys(get(outputs)))
+    outputs.update((a) => {
+        plan.full.forEach((id) => {
+            a[id].out = get(outputCache)[id]
+        })
+        // announcements of outputs that got no whole snapshot back (deselected when everything was cleared)
+        Object.entries(plan.announcementOnly).forEach(([id, announcement]) => {
+            a[id].out = { ...(a[id].out || {}), announcement: a[id].out?.announcement || announcement }
+        })
+
+        return a
+    })
+
+    // audio
+    if (get(outputCache).playingAudioData) {
+        get(outputCache).playingAudioData.forEach((data) => {
+            AudioPlayer.start(data.path, data.metadata, data.options)
+        })
+    }
+    if (get(outputCache).playingMetronome) startMetronome()
+
+    outputCache.set(null)
+}
+
+export function clearBackground(specificOutputId = "") {
+    const outputIds = specificOutputId ? [specificOutputId] : getAllActiveOutputIds()
+
+    outputIds.forEach((outputId) => {
+        setOutput("background", null, false, outputId)
+    })
+
+    customActionActivation("background_cleared")
+}
+
+/** 영상 입력: removes the live camera / capture (the media layer and slides stay) */
+export function clearVideoInput(specificOutputId = "") {
+    setOutput("videoInput", null, false, specificOutputId)
+}
+
+// shouldClearAll = don't keep cached previous slide
+export function clearSlide(shouldClearAll = false) {
+    if (!shouldClearAll) {
+        // store position
+        const slideCache: { [key: string]: OutSlide } = {}
+        const activeOutputs = getAllActiveOutputs()
+        activeOutputs.forEach((output) => {
+            const slide = output?.out?.slide || null
+            if (!slide?.id || slide.index === undefined) return
+
+            // only store if not last slide & not in focus mode
+            const layoutRef = _show(slide.id).layouts([slide.layout]).ref()[0] || []
+            if (!get(focusMode) && slide.index >= layoutRef.length - 1) return
+
+            slideCache[output.id] = slide
+        })
+        if (Object.keys(slideCache).length) {
+            outputSlideCache.set(clone(slideCache))
+        }
+
+        // slide gets outlined if not blurred
+        ;(document.activeElement as any)?.blur()
+    }
+
+    clearTimers("", false) // clear "Next slide timers"
+    setOutput("slide", null)
+    customActionActivation("slide_cleared")
+}
+
+export function clearOverlay(overlayId: string) {
+    const activeOutputs = getAllActiveOutputs()
+
+    activeOutputs.forEach((output) => {
+        let outOverlays = output?.out?.overlays || []
+        outOverlays = outOverlays.filter((id) => id !== overlayId)
+
+        setOutput("overlays", outOverlays, false, output.id)
+
+        // clear effects
+        let outEffects: string[] = output?.out?.effects || []
+        outEffects = outEffects.filter((id) => id !== overlayId)
+        setOutput("effects", outEffects, false, output.id)
+    })
+}
+
+export function clearOverlays(specificOutputId = "") {
+    const outputIds = specificOutputId ? [specificOutputId] : getAllActiveOutputIds()
+
+    outputIds.forEach((outputId) => {
+        let outOverlays = clone(get(outputs)[outputId]?.out?.overlays || [])
+        outOverlays = outOverlays.filter((id) => get(overlays)[id]?.locked)
+        setOutput("overlays", outOverlays, false, outputId)
+
+        // effects
+        // let outEffects: string[] = get(outputs)[outputId]?.out?.effects || []
+        setOutput("effects", [], false, outputId)
+    })
+}
+
+export function clearTimers(specificOutputId = "", clearOverlayTimers = true) {
+    if (specificOutputId && !get(slideTimers)[specificOutputId] && !get(outputs)[specificOutputId]?.out?.transition) return
+
+    // clear slide timers
+    setOutput("transition", null, false, specificOutputId)
+
+    const outputIds = specificOutputId ? [specificOutputId] : getAllActiveOutputIds()
+
+    Object.keys(get(slideTimers)).forEach((id) => {
+        if (outputIds.includes(id)) get(slideTimers)[id].timer?.clear()
+    })
+
+    if (!clearOverlayTimers) return
+
+    // clear overlay/effect timers
+    outputIds.forEach((outputId) => {
+        Object.values(get(overlayTimers)).forEach((a) => {
+            if (a.outputId === outputId) {
+                clearTimeout(a.timer)
+                clearOverlayTimer(a.outputId, a.overlayId)
+            }
+        })
+    })
+}
+
+export function clearDrawing() {
+    drawSettings.update((a) => {
+        if (!a.paint) return a
+        a.paint.clear = true
+        return a
+    })
+}
+
+export function clearScene(specificOutputId = "") {
+    if (get(outLocked)) return
+
+    const outputIds = specificOutputId ? [specificOutputId] : getAllActiveOutputIds()
+
+    outputIds.forEach((outputId) => {
+        setOutput("scene", null, false, outputId)
+    })
+
+    customActionActivation("scene_cleared")
+}

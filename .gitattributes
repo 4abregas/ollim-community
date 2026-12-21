@@ -1,0 +1,8 @@
+# Collapse the generated lockfile in diffs.
+package-lock.json linguist-generated=true
+
+# Not part of the published source archive (tools/release/assemble.sh, git archive): internal notes and design drafts.
+CLAUDE.md export-ignore
+docs/mockups/ export-ignore
+${3} export-ignore
+.claude/ export-ignore

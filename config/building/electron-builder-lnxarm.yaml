@@ -1,0 +1,47 @@
+appId: app.ollim
+productName: Ollim
+artifactName: Ollim-${version}-${arch}.${ext}
+
+# Online updates come ONLY from the church's own website. The real address is config/update.json (read at runtime);
+# this placeholder just makes electron-builder write latest.yml / latest-mac.yml. Nothing is ever uploaded (build with --publish never).
+publish:
+    provider: generic
+    url: https://update.invalid/ollim/
+
+# Korean release notes shown in the update popup (goes into latest.yml)
+releaseInfo:
+    releaseNotesFile: docs/release-notes/latest.md
+
+files:
+    - build/electron/**
+    - config/update.json
+    - build/types/**
+    - public/**
+    - "!node_modules/@napi-rs"
+    - "!website/**"
+
+extraResources:
+    - from: node_modules/slideshow/
+      to: slideshow
+      filter:
+          - connector-*
+
+# linux
+
+linux:
+    asarUnpack:
+        - "**/node_modules/grandiose/**"
+        - "**/node_modules/macadam/**/*.node"
+        - "**/node_modules/libltc-wrapper/**/*"
+    category: AudioVideo
+    target:
+        - AppImage
+        - deb
+        - rpm
+    icon: build/public
+
+deb:
+    depends:
+        - libfontconfig1
+        - uuid-runtime
+        - libltc11

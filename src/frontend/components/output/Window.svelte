@@ -1,0 +1,69 @@
+<script lang="ts">
+    import { createEventDispatcher, onDestroy, onMount } from "svelte"
+
+    import PassivePlaceholder from "./PassivePlaceholder.svelte"
+    import { isPassive } from "./passive"
+
+    export let id: string
+    // multiview tile: no second screen capture
+    const passive = isPassive()
+
+    let videoElem: HTMLVideoElement | undefined
+
+    let constraints: any = {
+        video: {
+            // https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackSettings/cursor
+            // hiding the cursor is not yet supported
+            // cursor: "never",
+            mandatory: {
+                chromeMediaSource: "desktop",
+                chromeMediaSourceId: id,
+                maxWidth: 1920,
+                maxHeight: 1080,
+                // maxAspectRatio: 16/9,
+                maxFrameRate: 60
+            }
+        }
+    }
+
+    let currentStream: MediaStream | null = null
+    let destroyed = false
+    onDestroy(() => {
+        destroyed = true
+        currentStream?.getTracks().forEach((track) => track.stop())
+    })
+
+    onMount(() => {
+        if (passive) return
+        navigator.mediaDevices
+            .getUserMedia(constraints)
+            .then((stream) => {
+                if (destroyed || !videoElem) return stream.getTracks().forEach((track) => track.stop())
+
+                currentStream = stream
+                videoElem.srcObject = stream
+                videoElem.onloadedmetadata = loaded
+            })
+            .catch((err) => {
+                console.error(err.name + ": " + err.message)
+            })
+    })
+
+    let dispatch = createEventDispatcher()
+    function loaded() {
+        // WIP not working!!!
+        console.log("window loaded")
+        if (!videoElem) return
+
+        videoElem.play()
+        dispatch("loaded", true)
+    }
+</script>
+
+{#if passive}
+    <PassivePlaceholder icon="screen" class={$$props.class} />
+{:else}
+    <video bind:this={videoElem} class={$$props.class} style={$$props.style}>
+        <track kind="captions" />
+    </video>
+{/if}
